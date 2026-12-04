@@ -43,8 +43,12 @@ static const u8 kQuiverLevels[kQuiverLevelCount] = {
     (u8)dItemNo_ARROW_LV1_e, (u8)dItemNo_ARROW_LV2_e, (u8)dItemNo_ARROW_LV3_e,
 };
 
-static const int kMaxSelectItem = 4;
-static const int kMaxItemSlots = 24;
+static const int kBottleSlotFirst = 11;
+static const int kBottleSlotCount = 4;
+static const int kBowSlot = 4;
+static const int kBombSlotFirst = 15;
+static const int kBombSlotCount = 3;
+static const int kItemMaxCount = 4;
 static const int kDefaultMaxLife = 15;
 static const int kStableFrames = 60;
 
@@ -52,7 +56,6 @@ ConfigVarHandle cfg_enabled;
 ConfigVarHandle cfg_carry_hearts;
 ConfigVarHandle cfg_carry_wallet;
 ConfigVarHandle cfg_carry_bottles;
-ConfigVarHandle cfg_carry_magic;
 ConfigVarHandle cfg_carry_rupees;
 ConfigVarHandle cfg_carry_skills;
 ConfigVarHandle cfg_carry_bagquiver;
@@ -73,7 +76,6 @@ static void register_configs() {
     register_bool("carryHearts", true, &cfg_carry_hearts);
     register_bool("carryWallet", true, &cfg_carry_wallet);
     register_bool("carryBottles", true, &cfg_carry_bottles);
-    register_bool("carryMagic", true, &cfg_carry_magic);
     register_bool("carryRupees", false, &cfg_carry_rupees);
     register_bool("carrySkills", true, &cfg_carry_skills);
     register_bool("carryBagQuiver", true, &cfg_carry_bagquiver);
@@ -128,18 +130,18 @@ static void show_toast(const char* title, const char* body, uint32_t durationMs)
     svc_ui->push_toast(mod_ctx, &t);
 }
 
-static bool isBottleItemId(u8 itemId) {
-    return itemId >= (u8)dItemNo_EMPTY_BOTTLE_e && itemId <= (u8)dItemNo_OIL_e;
-}
-
 static int g_snap_hearts = -1;
 static int g_snap_wallet = 0;
 static int g_snap_bottles = 0;
-static int g_snap_magic = 0;
 static int g_snap_rupees = 0;
 static int g_snap_skills = 0;
 static int g_snap_bombbag_level = 0;
 static int g_snap_quiver_level = 0;
+static int g_snap_bow = (int)dItemNo_NONE_e;
+static int g_snap_bomb_item[kBombSlotCount] = {
+    (int)dItemNo_NONE_e, (int)dItemNo_NONE_e, (int)dItemNo_NONE_e,
+};
+static int g_snap_item_max[kItemMaxCount] = { 0, 0, 0, 0 };
 static int g_snap_sword = (int)dItemNo_NONE_e;
 static int g_snap_shield = (int)dItemNo_NONE_e;
 static bool g_snap_has_zora = false;
@@ -178,11 +180,11 @@ static void rebuild_status_text() {
 static void on_save_snapshot_pressed(ModContext*, void*) {
     dSv_player_status_a_c& st = g_dComIfG_gameInfo.info.getPlayer().getPlayerStatusA();
     dSv_player_item_c& item = g_dComIfG_gameInfo.info.getPlayer().getItem();
+    dSv_player_item_max_c& itemMax = g_dComIfG_gameInfo.info.getPlayer().getItemMax();
 
     int bottleCount = 0;
-    for (int i = 0; i < kMaxItemSlots; i++) {
-        u8 itemId = item.getItem(i, false);
-        if (isBottleItemId(itemId)) {
+    for (int i = 0; i < kBottleSlotCount; i++) {
+        if (item.getItem(kBottleSlotFirst + i, false) != (u8)dItemNo_NONE_e) {
             bottleCount++;
         }
     }
@@ -211,11 +213,17 @@ static void on_save_snapshot_pressed(ModContext*, void*) {
     g_snap_hearts = (int)dComIfGs_getMaxLife();
     g_snap_wallet = (int)st.getWalletSize();
     g_snap_bottles = bottleCount;
-    g_snap_magic = (int)st.getMaxMagic();
     g_snap_rupees = (int)st.getRupee();
     g_snap_skills = skillMask;
     g_snap_bombbag_level = bombBagLevel;
     g_snap_quiver_level = quiverLevel;
+    g_snap_bow = (int)item.getItem(kBowSlot, false);
+    for (int k = 0; k < kBombSlotCount; k++) {
+        g_snap_bomb_item[k] = (int)item.getItem(kBombSlotFirst + k, false);
+    }
+    for (int i = 0; i < kItemMaxCount; i++) {
+        g_snap_item_max[i] = (int)itemMax.mItemMax[i];
+    }
     g_snap_sword = (int)st.mSelectEquip[1];
     g_snap_shield = (int)st.mSelectEquip[2];
     g_snap_has_zora = dComIfGs_isItemFirstBit((u8)dItemNo_WEAR_ZORA_e) != 0;
@@ -237,7 +245,6 @@ static void apply_snapshot_to_current() {
     bool carryHearts = true;
     bool carryWallet = true;
     bool carryBottles = true;
-    bool carryMagic = true;
     bool carryRupees = false;
     bool carrySkills = true;
     bool carryBagQuiver = true;
@@ -246,7 +253,6 @@ static void apply_snapshot_to_current() {
     svc_config->get_bool(mod_ctx, cfg_carry_hearts, &carryHearts);
     svc_config->get_bool(mod_ctx, cfg_carry_wallet, &carryWallet);
     svc_config->get_bool(mod_ctx, cfg_carry_bottles, &carryBottles);
-    svc_config->get_bool(mod_ctx, cfg_carry_magic, &carryMagic);
     svc_config->get_bool(mod_ctx, cfg_carry_rupees, &carryRupees);
     svc_config->get_bool(mod_ctx, cfg_carry_skills, &carrySkills);
     svc_config->get_bool(mod_ctx, cfg_carry_bagquiver, &carryBagQuiver);
@@ -271,18 +277,13 @@ static void apply_snapshot_to_current() {
         st.setWalletSize((u8)g_snap_wallet);
         append_name(summary, sizeof(summary), "wallet", applied);
     }
-    if (carryMagic && g_snap_magic > 0) {
-        st.setMaxMagic((u8)g_snap_magic);
-        st.setMagic((u8)g_snap_magic);
-        append_name(summary, sizeof(summary), "magic", applied);
-    }
     if (carryRupees) {
         st.setRupee((u16)g_snap_rupees);
         append_name(summary, sizeof(summary), "rupees", applied);
     }
     if (carryBottles && g_snap_bottles > 0) {
         int toGive = g_snap_bottles;
-        if (toGive > kMaxSelectItem) toGive = kMaxSelectItem;
+        if (toGive > kBottleSlotCount) toGive = kBottleSlotCount;
         for (int i = 0; i < toGive; i++) {
             dComIfGs_setEmptyBottle();
         }
@@ -297,7 +298,10 @@ static void apply_snapshot_to_current() {
         append_name(summary, sizeof(summary), "Hidden Skills", applied);
     }
     if (carryBagQuiver) {
+        dSv_player_item_max_c& itemMax = g_dComIfG_gameInfo.info.getPlayer().getItemMax();
+        dSv_player_item_record_c& record = g_dComIfG_gameInfo.info.getPlayer().getItemRecord();
         bool any = false;
+
         for (int i = 0; i < g_snap_bombbag_level && i < kBombBagLevelCount; i++) {
             dComIfGs_onItemFirstBit(kBombBagLevels[i]);
             any = true;
@@ -306,8 +310,35 @@ static void apply_snapshot_to_current() {
             dComIfGs_onItemFirstBit(kQuiverLevels[i]);
             any = true;
         }
+
+        if (g_snap_bow != (int)dItemNo_NONE_e) {
+            dComIfGs_setItem(kBowSlot, (u8)g_snap_bow);
+            dComIfGs_onItemFirstBit((u8)g_snap_bow);
+            if (g_snap_item_max[0] > 0) {
+                itemMax.mItemMax[0] = (u8)g_snap_item_max[0];
+                record.setArrowNum((u8)g_snap_item_max[0]);
+            }
+            any = true;
+        }
+
+        for (int k = 0; k < kBombSlotCount; k++) {
+            int id = g_snap_bomb_item[k];
+            if (id == (int)dItemNo_NONE_e) {
+                continue;
+            }
+            dComIfGs_setItem(kBombSlotFirst + k, (u8)id);
+            dComIfGs_onItemFirstBit((u8)id);
+
+            int maxIdx = 1 + (id - (int)dItemNo_NORMAL_BOMB_e);
+            if (maxIdx >= 1 && maxIdx <= 3 && g_snap_item_max[maxIdx] > 0) {
+                itemMax.mItemMax[maxIdx] = (u8)g_snap_item_max[maxIdx];
+                record.setBombNum((u8)k, (u8)g_snap_item_max[maxIdx]);
+            }
+            any = true;
+        }
+
         if (any) {
-            append_name(summary, sizeof(summary), "bag & quiver", applied);
+            append_name(summary, sizeof(summary), "bow, bombs and quiver", applied);
         }
     }
     if (carryWeapons) {
@@ -399,13 +430,12 @@ static ModResult build_panel(ModContext*, UiElementHandle panel, void*, ModError
 
     svc_ui->pane_add_section(mod_ctx, panel, "Character");
     add_toggle(panel, "Hearts", cfg_carry_hearts);
-    add_toggle(panel, "Magic meter", cfg_carry_magic);
     add_toggle(panel, "Wallet size", cfg_carry_wallet);
     add_toggle(panel, "Rupees (exact amount)", cfg_carry_rupees);
 
     svc_ui->pane_add_section(mod_ctx, panel, "Items and gear");
-    add_toggle(panel, "Bottles", cfg_carry_bottles);
-    add_toggle(panel, "Bomb Bag and Quiver size", cfg_carry_bagquiver);
+    add_toggle(panel, "Bottles (come back empty)", cfg_carry_bottles);
+    add_toggle(panel, "Bow, bombs, quiver and bomb bag", cfg_carry_bagquiver);
     add_toggle(panel, "Equipped weapons and armor", cfg_carry_weapons);
 
     svc_ui->pane_add_section(mod_ctx, panel, "Progress");
