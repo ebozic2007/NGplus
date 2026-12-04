@@ -4,5 +4,5 @@
   "version": "@MOD_VERSION@",
   "author": "ebozic",
   "description": "A New Game+ mod that lets you start a new game with certain conditions, you can choose what you want to carry over.",
-  "icon": res/icon.png
+  "icon": "res/icon.png"
 }
